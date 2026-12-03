@@ -136,7 +136,7 @@ _REQUIRED_MAPPING: dict = {
     "line":            ("x_var", "y_var"),
     "bar":             ("x_var", "y_var"),
     "groupedBar":      ("x_var", "y_var"),
-    "area":            ("x_var", "y_var"),
+    "area":            ("x_var", "low_y", "high_y"),
     "histogram":       ("value",),
     "heatmap":         ("x_var", "y_var", "value"),
     "candlestick":     ("x_var", "open", "high", "low", "close"),
@@ -920,6 +920,61 @@ def _expand_fan(records, mapping, label, color, options):
     return layers
 
 
+def _build_tree(records: List[dict], name: str, level_1: str, level_2: str) -> dict:
+    """Nest treemap rows as {name, children} by level_1 then level_2, each level
+    sorted the way R's split() sorts its factor levels. Port of R build_tree()."""
+    def split(rows: List[dict], col: str) -> List[Tuple[str, List[dict]]]:
+        keys = sorted({r[col] for r in rows if not _is_missing(r.get(col))})
+        return [(str(k), [r for r in rows if r.get(col) == k]) for k in keys]
+
+    return {"name": name, "children": [
+        {"name": n1, "children": [{"name": n2, "children": leaf}
+                                  for n2, leaf in split(rows1, level_2)]}
+        for n1, rows1 in split(records, level_1)
+    ]}
+
+
+def _expand_survfit(records: List[dict], mapping: Mapping[str, str], label: str,
+                    color: Any, options: Mapping[str, Any]) -> List[dict]:
+    """Per group: step curve, CI band and censor marks. Port of R composite_survfit()."""
+    level = options.get("level", 0.95)
+    show_ci = options.get("showCI", True) is not False
+    show_censor = options.get("showCensor", True) is not False
+    group_col = mapping.get("group")
+    if group_col is not None and any(group_col in r for r in records):
+        values = list(dict.fromkeys(group_key(r.get(group_col)) for r in records))
+        groups = [([r for r in records if group_key(r.get(group_col)) == v], name)
+                  for v, name in zip(values, group_labels(values))]
+    else:
+        groups = [(records, label)]
+
+    curve_mapping = {"x_var": "time", "y_var": "surv"}
+    specs: List[dict] = []
+    for index, (rows, name) in enumerate(groups):
+        # The engine colors a line or area from one color; a color vector gives
+        # each group its own (R passes the whole vector and draws it grey).
+        if isinstance(color, (list, tuple)) and color:
+            color_i = color[index % len(color)]
+        else:
+            color_i = color
+        km, _ = get_transform("survfit")(rows, mapping, {"level": level})
+        curve = [r for r in km if r["censored"] == 0]
+        censor = [r for r in km if r["censored"] == 1]
+        specs.append({"type": "line", "label": f"{name} (curve)", "data": curve,
+                      "mapping": curve_mapping, "color": color_i, "transform": "identity",
+                      "options": {"curveType": "stepAfter"}, "role": "step_curve"})
+        if show_ci and curve:
+            specs.append({"type": "area", "label": f"{name} (CI)", "data": curve,
+                          "mapping": {"x_var": "time", "low_y": "ci_lower", "high_y": "ci_upper"},
+                          "color": color_i, "transform": "identity",
+                          "options": {"curveType": "stepAfter"}, "role": "ci_band"})
+        if show_censor and censor:
+            specs.append({"type": "point", "label": f"{name} (censored)", "data": censor,
+                          "mapping": curve_mapping, "color": color_i, "transform": "identity",
+                          "options": {"shape": "tickUp", "radius": 4}, "role": "censor_marks"})
+    return specs
+
+
 def _expand_composite(type: str, records: List[dict], mapping: Mapping[str, str],
                       label: str, color: Any, options: Mapping[str, Any]) -> List[dict]:
     """Expand a composite layer type into a list of primitive sub-layer specs."""
@@ -962,11 +1017,7 @@ def _expand_composite(type: str, records: List[dict], mapping: Mapping[str, str]
              "transform": "pairwise_test", "options": options, "role": "test"},
         ]
     if type == "survfit":
-        return [
-            {"type": "line", "label": label,
-             "data": records, "mapping": mapping, "color": color,
-             "transform": "survfit", "options": options, "role": "km"},
-        ]
+        return _expand_survfit(records, mapping, label, color, options)
     if type == "histogram_fit":
         return [
             {"type": "histogram", "label": label,
@@ -1191,11 +1242,6 @@ class MyIO:
         mapping = _inject_transform_mapping(transform, mapping)
 
         required = _REQUIRED_MAPPING.get(type, ("x_var", "y_var"))
-        # `area` accepts either a center line (y_var) or an explicit band
-        # (low_y/high_y), unlike R where it is band-only. Honor the band form
-        # when both bounds are mapped so e.g. area + ci / mean_ci validates.
-        if type == "area" and "low_y" in mapping and "high_y" in mapping:
-            required = ("x_var", "low_y", "high_y")
         missing = [k for k in required if k not in mapping]
         if missing:
             raise ValueError(
@@ -1320,6 +1366,8 @@ class MyIO:
                 layer_mapping = dict(layer_mapping)
                 layer_mapping["y_var"] = "value"
             tx_records, tx_meta = get_transform(transform)(records, transform_mapping, options)
+            if type == "treemap":
+                tx_records = _build_tree(tx_records, label, mapping["level_1"], mapping["level_2"])
             self.config["layers"].append(self._build_layer(
                 layer_type=type, label=label, data=tx_records, mapping=layer_mapping,
                 color=color, transform=transform, options=options,
@@ -1492,6 +1540,9 @@ class MyIO:
                 tx_records, _ = get_transform(layer["transform"] or "identity")(
                     records, layer["mapping"], layer["options"],
                 )
+                if layer["type"] == "treemap":
+                    tx_records = _build_tree(tx_records, layer_label, layer["mapping"]["level_1"],
+                                             layer["mapping"]["level_2"])
                 snapshot.append({"label": layer_label, "data": tx_records})
             else:
                 snapshot.append(

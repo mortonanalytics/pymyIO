@@ -10,6 +10,8 @@ import traitlets
 
 _HERE = pathlib.Path(__file__).parent
 _STATIC = _HERE / "static"
+# The engine files widget.js loads, in load order (ENGINE_FILES in widget.js).
+_ENGINE_FILES = ("lib/d3.min.js", "lib/d3-hexbin.js", "lib/d3-sankey.min.js", "myIOapi.js")
 
 
 class MyIOWidget(anywidget.AnyWidget):
@@ -45,6 +47,14 @@ class MyIOWidget(anywidget.AnyWidget):
         **kwargs: Any,
     ):
         super().__init__(config=config, width=width, height=height, **kwargs)
+        self.on_msg(self._send_engine)
+
+    def _send_engine(self, _widget: Any, content: Any, _buffers: Any) -> None:
+        # widget.js asks for the engine when its module URL is a blob: URL
+        # (every anywidget host); the files go back as binary buffers.
+        if isinstance(content, dict) and content.get("type") == "pymyio:engine":
+            self.send({"type": "pymyio:engine", "files": list(_ENGINE_FILES)},
+                      buffers=[(_STATIC / f).read_bytes() for f in _ENGINE_FILES])
 
     def update_options(
         self,

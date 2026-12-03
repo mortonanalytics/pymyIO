@@ -146,16 +146,41 @@ def transform_identity(records: Records, mapping: Mapping[str, str], options) ->
     return records, _meta("identity")
 
 
+def _truthy(v: Any) -> bool:
+    """R transform_cumulative()'s as_truthy() for one value: NA is False."""
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return False
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, (int, float, np.integer, np.floating)):
+        return v != 0
+    return str(v).strip().lower() in ("true", "t", "1", "yes", "y")
+
+
 def transform_cumulative(records: Records, mapping: Mapping[str, str], options) -> TransformResult:
+    """Waterfall running totals. Port of R myIO's ``transform_cumulative()``.
+
+    Each row gets ``_base_y`` (where its bar starts), ``_cumulative_y`` (where
+    it ends) and ``_is_total``. A missing ``y_var`` counts as 0. Rows flagged
+    by ``mapping["total"]`` span 0 to the final running total, and their
+    ``y_var`` becomes that total, so the payload carries a number, not null.
+    """
     y_col = mapping["y_var"]
+    total_col = mapping.get("total")
     out, running = [], 0.0
     for row in records:
         v = row.get(y_col)
-        if v is None or (isinstance(v, float) and math.isnan(v)):
-            continue
-        running += float(v)
-        out.append({**row, y_col: running})
-    return out, _meta("cumulative")
+        delta = 0.0 if v is None or (isinstance(v, float) and math.isnan(v)) else float(v)
+        base = running
+        running += delta
+        out.append({**row, y_col: delta, "_base_y": base, "_cumulative_y": running,
+                    "_is_total": False})
+    if total_col is not None:
+        for row, src in zip(out, records):
+            if _truthy(src.get(total_col)):
+                row.update({"_base_y": 0.0, "_cumulative_y": running, "_is_total": True,
+                            y_col: running})
+    return out, _meta("cumulative", derivedFrom="input_rows")
 
 
 def transform_mean(records: Records, mapping: Mapping[str, str], options) -> TransformResult:
@@ -637,15 +662,18 @@ def transform_density(records: Records, mapping: Mapping[str, str], options) -> 
         out.append({"x_var": float(grid[i]), "low_y": float(low), "high_y": h})
     return out, _meta("density", sourceKeys=None, derivedFrom="input_rows")
 def transform_survfit(records: Records, mapping: Mapping[str, str], options) -> TransformResult:
-    """Kaplan-Meier estimator with optional log-log Greenwood CI bands.
+    """Kaplan-Meier estimator with a Greenwood confidence interval.
 
-    Pure numpy except for a single ``scipy.stats.norm.ppf`` call that
-    computes the confidence-band z-quantile. Returns step-function rows
-    with literal string keys; emits a t=0 anchor at survival=1.0.
+    Port of R myIO's ``transform_survfit()``. Returns the step curve (a
+    ``time = 0`` anchor, one row per event time, and a row at the last
+    observed time when it follows the last event) with ``time``, ``surv``,
+    ``ci_lower``, ``ci_upper`` (``S(t) +/- z * S(t) * sqrt(Greenwood sum)``,
+    clipped to [0, 1]), ``n_risk``, ``n_event`` and ``censored = 0``, then
+    one row per censored subject (``censored = 1``) at the curve's value at
+    its time. ``options["level"]`` sets the CI level (default 0.95).
     """
     t_col, s_col = mapping["time"], mapping["status"]
-    opts = options or {}
-    conf_int = opts.get("conf_int", 0.95)
+    level = float((options or {}).get("level", 0.95))
 
     times, statuses, source_keys = [], [], []
     for row in records:
@@ -688,56 +716,54 @@ def transform_survfit(records: Records, mapping: Mapping[str, str], options) -> 
         source_keys.append(key)
 
     if not times:
-        return [], _meta(
-            "survfit", sourceKeys=[], derivedFrom="input_rows",
-            conf_int=conf_int,
-        )
+        return [], _meta("survfit", sourceKeys=[], derivedFrom="input_rows")
 
-    ts = np.asarray(times, dtype=float)
-    ss = np.asarray(statuses, dtype=int)
-    order = np.argsort(ts)
-    ts = ts[order]
-    ss = ss[order]
-    unique = np.unique(ts)
-    n0 = int(len(ts))
-    rows = [{"time": 0.0, "survival": 1.0, "n_at_risk": n0, "n_event": 0}]
-    z = None
-    if conf_int is not None:
-        rows[0]["low_y"] = 1.0
-        rows[0]["high_y"] = 1.0
-        z = float(sst.norm.ppf(1 - (1 - float(conf_int)) / 2))
-    surv = 1.0
-    cum_var = 0.0
-    for t in unique:
-        at = int((ts >= t).sum())
-        d = int(((ts == t) & (ss == 1)).sum())
-        if at == 0:
+    # Sort by time, events before censorings at the same time (R: order(t, -s)).
+    order = sorted(range(len(times)), key=lambda i: (times[i], -statuses[i]))
+    ts = np.asarray([times[i] for i in order], dtype=float)
+    ss = np.asarray([statuses[i] for i in order], dtype=int)
+    keys = [source_keys[i] for i in order]
+
+    out_time, out_surv, out_var = [0.0], [1.0], [0.0]
+    out_risk, out_event = [len(ts)], [0]
+    surv, var_sum = 1.0, 0.0
+    for t in np.unique(ts[ss == 1]):
+        n_i = int((ts >= t).sum())
+        d_i = int(((ts == t) & (ss == 1)).sum())
+        surv *= 1.0 - d_i / n_i
+        if n_i * (n_i - d_i) > 0:
+            var_sum += d_i / (n_i * (n_i - d_i))
+        out_time.append(float(t)); out_surv.append(surv); out_var.append(var_sum)
+        out_risk.append(n_i); out_event.append(d_i)
+    t_max = float(ts.max())
+    if t_max > out_time[-1]:
+        out_time.append(t_max); out_surv.append(surv); out_var.append(var_sum)
+        out_risk.append(int((ts == t_max).sum())); out_event.append(0)
+
+    z = float(sst.norm.ppf(1 - (1 - level) / 2))
+    lower = [max(0.0, s_ - z * s_ * math.sqrt(v)) for s_, v in zip(out_surv, out_var)]
+    upper = [min(1.0, s_ + z * s_ * math.sqrt(v)) for s_, v in zip(out_surv, out_var)]
+    rows = [
+        {"time": out_time[i], "surv": float(out_surv[i]), "ci_lower": float(lower[i]),
+         "ci_upper": float(upper[i]), "n_risk": out_risk[i], "n_event": out_event[i],
+         "censored": 0, "_source_key": f"km_{i + 1}"}
+        for i in range(len(out_time))
+    ]
+    for t, s_, key in zip(ts, ss, keys):
+        if s_ != 0:
             continue
-        if d > 0:
-            surv *= 1.0 - d / at
-            cum_var += d / (at * (at - d)) if at - d > 0 else 0.0
-        row = {
-            "time": float(t), "survival": float(surv),
-            "n_at_risk": at, "n_event": d,
-        }
-        if conf_int is not None:
-            if 0.0 < surv < 1.0 and cum_var > 0.0:
-                log_s = math.log(surv)
-                se_ll = math.sqrt(cum_var) / abs(log_s)
-                low = surv ** math.exp(z * se_ll)
-                high = surv ** math.exp(-z * se_ll)
-                row["low_y"] = float(max(0.0, min(1.0, low)))
-                row["high_y"] = float(max(0.0, min(1.0, high)))
-            else:
-                row["low_y"] = float(surv)
-                row["high_y"] = float(surv)
-        rows.append(row)
+        # The curve's value at the censor time: the last step at or before it.
+        j = max(i for i, step in enumerate(out_time) if step <= t)
+        rows.append({"time": float(t), "surv": float(out_surv[j]), "ci_lower": float(lower[j]),
+                     "ci_upper": float(upper[j]), "n_risk": 0, "n_event": 0,
+                     "censored": 1, "_source_key": key})
     return rows, _meta(
         "survfit",
-        sourceKeys=[str(k) for k in source_keys if k is not None],
+        sourceKeys=[str(k) for k in keys if k is not None],
         derivedFrom="input_rows",
-        conf_int=conf_int,
     )
+
+
 def transform_fit_distribution(records: Records, mapping: Mapping[str, str], options) -> TransformResult:
     """MLE fit of a named distribution, evaluated as a PDF on a grid.
 

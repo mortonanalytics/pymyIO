@@ -85,8 +85,14 @@ def test_lm_recovers_known_slope_intercept():
 
 def test_cumulative_running_sum():
     rows = [{"x": i, "y": v} for i, v in enumerate([1, 2, 3, 4])]
-    out, meta = get_transform("cumulative")(rows, {"x_var": "x", "y_var": "y"}, None)
-    assert [r["y"] for r in out] == [1, 3, 6, 10]
+    rows.append({"x": 4, "y": None, "total": True})
+    out, meta = get_transform("cumulative")(
+        rows, {"x_var": "x", "y_var": "y", "total": "total"}, None)
+    # R transform_cumulative(): y stays the delta; a total row spans 0..final.
+    assert [r["y"] for r in out] == [1, 2, 3, 4, 10]
+    assert [r["_base_y"] for r in out] == [0, 1, 3, 6, 0]
+    assert [r["_cumulative_y"] for r in out] == [1, 3, 6, 10, 10]
+    assert [r["_is_total"] for r in out] == [False, False, False, False, True]
     assert meta["name"] == "cumulative"
 
 
@@ -264,18 +270,27 @@ def test_qq_composite_emits_reference_line_and_points():
     assert [row["y_var"] for row in layers[1]["data"]] == [1.0, 2.0, 3.0, 4.0, 5.0]
 
 
-def test_survfit_composite_emits_kaplan_meier_line():
-    rows = [{"time": 1, "status": 1}, {"time": 2, "status": 0}, {"time": 3, "status": 1}]
+def test_survfit_composite_emits_curve_band_and_censor_marks_per_group():
+    # R composite_survfit(): per group a step curve, its CI band and censor marks.
+    rows = [{"time": t, "status": s, "arm": a}
+            for t, s, a in zip([1, 2, 3, 4, 5, 6], [1, 0, 1, 1, 0, 1], "aaabbb")]
     chart = MyIO(data=rows).add_layer(
         type="survfit", label="km",
-        mapping={"time": "time", "status": "status"},
+        mapping={"time": "time", "status": "status", "group": "arm"},
+        color=["#111111", "#222222"],
     )
     layers = chart.to_config()["layers"]
-    assert [layer["type"] for layer in layers] == ["line"]
-    assert layers[0]["_compositeRole"] == "km"
-    assert layers[0]["transform"] == "survfit"
-    assert layers[0]["transformMeta"]["name"] == "survfit"
-    assert {"time", "survival", "n_at_risk", "n_event"} <= set(layers[0]["data"][0])
+    assert [layer["color"] for layer in layers] == ["#111111"] * 3 + ["#222222"] * 3
+    assert [layer["label"] for layer in layers] == [
+        "a (curve)", "a (CI)", "a (censored)", "b (curve)", "b (CI)", "b (censored)"]
+    assert [layer["type"] for layer in layers] == ["line", "area", "point"] * 2
+    assert [layer["_compositeRole"] for layer in layers] == \
+        ["step_curve", "ci_band", "censor_marks"] * 2
+    curve, band = layers[0], layers[1]
+    assert curve["mapping"] == {"x_var": "time", "y_var": "surv"}
+    assert band["mapping"] == {"x_var": "time", "low_y": "ci_lower", "high_y": "ci_upper"}
+    assert [r["surv"] for r in curve["data"]] == pytest.approx([1.0, 2 / 3, 0.0])
+    assert [r["time"] for r in layers[2]["data"]] == [2.0]
 
 
 def test_histogram_fit_composite_emits_histogram_and_fit_line():

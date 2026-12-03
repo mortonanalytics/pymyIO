@@ -103,9 +103,8 @@ def test_add_keyframe_rejects_ambiguous_and_malformed_inputs():
         two.add_keyframe([{"x": 1, "y": 2}], "ambiguous")
 
 
-def test_treemap_keyframes_keep_the_python_flat_row_serialization():
-    # Divergence from R (which builds {name, children} server-side): the
-    # Python builder ships flat rows for treemap layers, so keyframes do too.
+def test_treemap_keyframes_nest_rows_as_r_does():
+    # R builds {name, children} for treemap layers, in add and in keyframes.
     initial = [
         {"group": "A", "item": "one", "value": 2},
         {"group": "A", "item": "two", "value": 3},
@@ -117,5 +116,7 @@ def test_treemap_keyframes_keep_the_python_flat_row_serialization():
         mapping={"level_1": "group", "level_2": "item", "y_var": "value"},
     ).add_keyframe(changed, "Changed")
     frame_data = chart.to_config()["keyframes"][0]["layers"][0]["data"]
-    assert isinstance(frame_data, list)
-    assert frame_data[0]["value"] == 4
+    assert frame_data["name"] == "tree"
+    assert [c["name"] for c in frame_data["children"]] == ["A", "B"]
+    assert [c["name"] for c in frame_data["children"][0]["children"]] == ["one", "two"]
+    assert frame_data["children"][1]["children"][0]["children"][0]["value"] == 8

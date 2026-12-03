@@ -92,14 +92,14 @@ def test_area_band_form_builds_without_y_var():
     assert cfg["layers"][0]["mapping"] == {"x_var": "t", "low_y": "lo", "high_y": "hi"}
 
 
-def test_area_simple_form_preserved_and_band_required():
-    # Regression guard: simple area (the gallery cumulative-revenue chart) keeps
-    # working; area with neither y_var nor a band still raises.
-    MyIO(data=SAMPLE).add_layer(type="area", label="simple",
-                                mapping={"x_var": "wt", "y_var": "mpg"})
-    with pytest.raises(ValueError, match="Missing required mapping"):
-        MyIO(data=SAMPLE).add_layer(type="area", label="bad",
-                                    mapping={"x_var": "wt"})
+def test_area_requires_a_band_as_in_r():
+    # The engine draws a horizontal area from low_y/high_y only; a y_var-only
+    # area drew NaN paths, so it is refused as R addIoLayer() refuses it.
+    with pytest.raises(ValueError, match="Missing required mapping for type 'area': low_y, high_y"):
+        MyIO(data=SAMPLE).add_layer(type="area", label="simple",
+                                    mapping={"x_var": "wt", "y_var": "mpg"})
+    MyIO(data=SAMPLE).add_layer(type="area", label="band",
+                                mapping={"x_var": "wt", "low_y": "mpg", "high_y": "mpg"})
 
 
 def test_missing_column_raises():

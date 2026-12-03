@@ -18,47 +18,40 @@ def _subjects(times, statuses):
 
 
 def test_survfit_all_events_kaplan_meier():
-    """AC14: 10 subjects all events, distinct times 1..10, conf_int=None -> 11 rows,
-    survival drops linearly 1.0 -> 0.0."""
+    """10 subjects, all events at 1..10 -> anchor + 10 steps, S drops 1.0 -> 0.0."""
     recs = _subjects(list(range(1, 11)), [1] * 10)
-    out, meta = transform_survfit(
-        recs, {"time": "t", "status": "s"}, {"conf_int": None},
-    )
+    out, meta = transform_survfit(recs, {"time": "t", "status": "s"}, None)
     assert len(out) == 11
-    anchor = out[0]
-    assert anchor == {"time": 0.0, "survival": 1.0, "n_at_risk": 10, "n_event": 0}
-    assert "low_y" not in anchor and "high_y" not in anchor
+    assert out[0] == {"time": 0.0, "surv": 1.0, "ci_lower": 1.0, "ci_upper": 1.0,
+                      "n_risk": 10, "n_event": 0, "censored": 0, "_source_key": "km_1"}
     expected = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0.0]
     for row, s in zip(out, expected):
-        assert row["survival"] == pytest.approx(s, abs=1e-12)
+        assert row["surv"] == pytest.approx(s, abs=1e-12)
 
 
 def test_survfit_all_censored_survival_stays_one():
-    """AC15: all status=0 -> every row survival == 1.0, no error."""
+    """All status=0: the curve stays at 1 and every subject is a censor row."""
     recs = _subjects(list(range(1, 6)), [0] * 5)
     out, _ = transform_survfit(recs, {"time": "t", "status": "s"}, None)
     for row in out:
-        assert row["survival"] == 1.0
+        assert row["surv"] == 1.0
+    assert sum(row["censored"] for row in out) == 5
 
 
-def test_survfit_conf_int_none_omits_ci_keys():
-    """AC16: conf_int=None -> no low_y / high_y keys on any row."""
-    recs = _subjects([1, 2, 3], [1, 0, 1])
-    out, _ = transform_survfit(
-        recs, {"time": "t", "status": "s"}, {"conf_int": None},
-    )
-    for row in out:
-        assert "low_y" not in row
-        assert "high_y" not in row
-
-
-def test_survfit_conf_int_default_emits_ci_keys():
+def test_survfit_greenwood_ci_and_censor_rows_match_r():
+    """Values from R myIO transform_survfit() on the same five subjects."""
     recs = _subjects([1, 2, 3, 4, 5], [1, 0, 1, 1, 0])
     out, meta = transform_survfit(recs, {"time": "t", "status": "s"}, None)
-    assert meta["conf_int"] == 0.95
-    for row in out:
-        assert "low_y" in row
-        assert "high_y" in row
+    curve = [r for r in out if r["censored"] == 0]
+    assert [r["time"] for r in curve] == [0.0, 1.0, 3.0, 4.0, 5.0]
+    assert [r["surv"] for r in curve] == pytest.approx([1, 0.8, 0.5333333, 0.2666667, 0.2666667])
+    # S +/- z * S * sqrt(Greenwood), clipped to [0, 1]
+    assert curve[1]["ci_lower"] == pytest.approx(0.8 - 1.959964 * 0.8 * (1 / 20) ** 0.5, abs=1e-6)
+    assert curve[1]["ci_upper"] == 1.0
+    censor = [r for r in out if r["censored"] == 1]
+    assert [(r["time"], r["_source_key"]) for r in censor] == [(2.0, "r2"), (5.0, "r5")]
+    assert censor[0]["surv"] == pytest.approx(0.8)
+    assert meta["name"] == "survfit"
 
 
 def test_survfit_invalid_status_raises():
