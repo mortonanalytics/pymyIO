@@ -2,8 +2,6 @@
 // Loads the vendored d3 bundle + myIOapi engine via <script> tags, then
 // re-renders whenever the `config` traitlet changes.
 
-let enginePromise = null;
-
 function injectScript(url, role) {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector(`script[data-pymyio="${url}"]`);
@@ -24,20 +22,62 @@ function injectScript(url, role) {
   });
 }
 
-async function loadEngine(baseUrl) {
+// The engine files, in load order, relative to pymyio/static/.
+const ENGINE_FILES = ["lib/d3.min.js", "lib/d3-hexbin.js", "lib/d3-sankey.min.js", "myIOapi.js"];
+
+// anywidget hosts (JupyterLab, Notebook, VS Code, Colab, Shiny) import this
+// module from a blob: URL, which has no directory to find the engine in. Then
+// the kernel sends the engine over the widget's comm, once per page.
+function moduleBaseUrl() {
+  try {
+    const here = import.meta.url;
+    if (here && !/^(blob|data):/.test(here)) return new URL(".", here).href;
+  } catch (_) { /* no usable module URL */ }
+  return null;
+}
+
+function kernelEngineUrls(model) {
+  return new Promise((resolve, reject) => {
+    const onMessage = (msg, buffers) => {
+      if (!msg || msg.type !== "pymyio:engine") return;
+      model.off("msg:custom", onMessage);
+      if (!Array.isArray(msg.files) || !buffers || buffers.length !== msg.files.length) {
+        reject(new Error("pymyio: the kernel sent an incomplete engine."));
+        return;
+      }
+      const urls = {};
+      msg.files.forEach((file, i) => {
+        urls[file] = URL.createObjectURL(new Blob([buffers[i]], { type: "text/javascript" }));
+      });
+      resolve(urls);
+    };
+    model.on("msg:custom", onMessage);
+    model.send({ type: "pymyio:engine" });
+  });
+}
+
+async function loadEngine(baseUrl, model) {
   if (typeof window.myIOchart === "function") {
     window.__pymyioEngineVersion ||= "unknown";
-    return Promise.resolve();
+    return;
   }
-  if (enginePromise) return enginePromise;
-  enginePromise = (async () => {
-    await injectScript(`${baseUrl}lib/d3.min.js`, "d3-core");
-    await injectScript(`${baseUrl}lib/d3-hexbin.js`, "d3-hexbin");
-    await injectScript(`${baseUrl}lib/d3-sankey.min.js`, "d3-sankey");
-    await injectScript(`${baseUrl}myIOapi.js`, "engine");
+  // Shared on window: each widget may evaluate its own copy of this module.
+  window.__pymyioEnginePromise ||= (async () => {
+    const url = baseUrl
+      ? Object.fromEntries(ENGINE_FILES.map((file) => [file, baseUrl + file]))
+      : await kernelEngineUrls(model);
+    await injectScript(url["lib/d3.min.js"], "d3-core");
+    await injectScript(url["lib/d3-hexbin.js"], "d3-hexbin");
+    await injectScript(url["lib/d3-sankey.min.js"], "d3-sankey");
+    await injectScript(url["myIOapi.js"], "engine");
     window.__pymyioEngineVersion = (window.myIOchart?.version) || "unknown";
   })();
-  return enginePromise;
+  try {
+    await window.__pymyioEnginePromise;
+  } catch (err) {
+    window.__pymyioEnginePromise = null;
+    throw err;
+  }
 }
 
 function applySize(el, width, height) {
@@ -51,21 +91,18 @@ function render({ model, el }) {
   applySize(container, model.get("width"), model.get("height"));
   el.appendChild(container);
 
-  // Three-tier base-URL resolution. The _base_url traitlet overrides when
-  // import.meta.url resolves incorrectly (nbconvert, Colab sandboxed iframe).
-  // Otherwise derive from import.meta.url, with "./" as a last resort.
+  // Where the engine files come from: the _base_url traitlet when a host sets
+  // it, else the directory of this module, else the kernel (see loadEngine).
   const override = model.get("_base_url");
   const baseUrl = (typeof override === "string" && override.length > 0)
     ? (override.endsWith("/") ? override : override + "/")
-    : ((typeof import.meta !== "undefined" && import.meta.url)
-        ? new URL(".", import.meta.url).href
-        : "./");
+    : moduleBaseUrl();
 
   let chart = null;
 
   async function draw() {
     try {
-      await loadEngine(baseUrl);
+      await loadEngine(baseUrl, model);
     } catch (err) {
       model.set("last_error", { message: String(err), at: new Date().toISOString() });
       model.save_changes();

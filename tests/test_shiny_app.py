@@ -87,20 +87,22 @@ def launched_app(tmp_path):
 
 
 def test_example_app_renders_chart_svg(launched_app):
+    # Under shinywidgets widget.js loads from a blob: URL, so the engine comes
+    # over the widget comm; points only appear if it arrived.
     from playwright.sync_api import sync_playwright
 
-    try:
-        with sync_playwright() as p:
-            try:
-                browser = p.chromium.launch()
-            except Exception as e:
-                pytest.skip(f"chromium not installed: {e}")
-            page = browser.new_page()
-            page.goto(launched_app)
-            page.wait_for_selector("#chart svg", timeout=15_000)
-            count = page.locator("#chart svg").count()
-            browser.close()
-    except Exception as e:
-        pytest.skip(f"playwright unavailable: {e}")
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except Exception as e:
+            pytest.skip(f"chromium not installed: {e}")
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(launched_app)
+        page.wait_for_selector("#chart svg circle", timeout=15_000)
+        count = page.locator("#chart svg circle").count()
+        browser.close()
 
-    assert count >= 1
+    assert count >= 6
+    assert errors == []

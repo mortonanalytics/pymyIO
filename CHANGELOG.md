@@ -47,6 +47,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Hovering a `raster` cell sends the Shiny rollover input, and touch shows
     the cell's tooltip (myIO #214).
   - The engine is rebuilt against alasql 4.23.1 (myIO #210).
+- `read_mydar_points()` and `read_mydar_walk()` return points sorted by x, y
+  and z, as myIO 1.5.0 does, so the rows, the `max_points` thinning and
+  `point_id` no longer depend on the order the writer stored them in (COPC
+  files are in octree order). `point_id` is the row in that sorted cloud, and
+  the bundled `mydar_iphone_walk()` points are in the same order (myIO #219).
+- Charts draw in JupyterLab, Notebook and Shiny for Python without a host
+  workaround. Those hosts load `widget.js` from a `blob:` URL, where it could
+  not find the engine files beside it and threw `Invalid URL`. It now asks
+  the kernel for them over the widget's comm, once per page. Both
+  `shinywidgets.render_widget` and `pymyio.shiny.render_myio` work in a plain
+  Shiny app, and the gallery drops its `_base_url` patch and static mount.
+- Waterfall: the `cumulative` transform is ported from R. Rows carry
+  `_base_y`, `_cumulative_y` and `_is_total`, `y_var` stays the step's own
+  value, and a total row (an `NA` value is fine) spans 0 to the final running
+  total. It used to drop the total row and draw NaN bars.
+- Treemap data is nested as `{name, children}` by `level_1` then `level_2`,
+  as R's `build_tree()` does, in `add_layer()` and in keyframes. Flat rows
+  drew nothing and threw in the engine.
+- `survfit` is ported from R: per group, a step curve, its CI band and
+  censor marks, with R's Greenwood interval (`options={"level": 0.95}`,
+  `showCI`, `showCensor`). The transform now returns R's columns (`surv`,
+  `ci_lower`, `ci_upper`, `n_risk`, `n_event`, `censored`); the old
+  `survival`/`low_y`/`high_y` rows did not match the layer mapping and drew
+  NaN paths. A color vector gives each group its own color.
+- `area` requires `low_y` and `high_y`, as in R. The engine draws a
+  horizontal area only as a band, so the `y_var` form drew NaN paths; it now
+  raises. The gallery's Area tab shows forecast bands, as myIO's does.
+- `requires-python` is `>=3.10`. anywidget 0.10, which pymyIO pins, needs
+  3.10, so 0.6.1 could not be installed on 3.9 anyway.
+- A `NOTICE` file, shipped in the wheel and sdist, credits the bundled
+  third-party JavaScript: D3, d3-hexbin, d3-sankey and AlaSQL 4.23.1 (MIT,
+  Andrey Gershun), as myIO's `inst/COPYRIGHTS` does (myIO #221).
 
 ## [0.6.1] — 2026-11-16
 

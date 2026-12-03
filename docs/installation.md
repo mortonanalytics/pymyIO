@@ -35,7 +35,7 @@ git submodule update --init --recursive
 
 ## Python version
 
-`pymyIO` requires Python 3.9+. Verified on 3.9, 3.10, 3.11, 3.12, and 3.13.
+`pymyIO` requires Python 3.10+ (anywidget 0.10 does). Verified on 3.10, 3.11, 3.12, and 3.13.
 
 ## Core dependencies
 

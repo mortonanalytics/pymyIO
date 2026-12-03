@@ -94,7 +94,8 @@ def read_mydar_walk(dir: str, max_points: float = 20000, max_cells: float = 4000
     Walks recorded without LiDAR have no point cloud or DEM; those parts are
     ``None``.
 
-    ``max_points`` thins the cloud to every k-th point in file order (use
+    ``max_points`` thins the cloud to every k-th point of the cloud
+    sorted by x, y and z (use
     ``math.inf`` to keep every point); ``max_cells`` aggregates a larger DEM
     by the smallest whole factor that fits (cell mean). With ``local=True``
     (default) every spatial table is moved to walk-local coordinates by
@@ -146,7 +147,8 @@ def read_mydar_walk(dir: str, max_points: float = 20000, max_cells: float = 4000
 def read_mydar_points(path: str, max_points: float = 20000) -> pd.DataFrame:
     """Read a walk's ``walk.copc.laz`` point cloud (needs laspy with lazrs).
 
-    Returns one row per kept point: ``point_id`` (row in the file), ``x``,
+    Returns one row per kept point: ``point_id`` (row in the cloud sorted by x, y
+    and z), ``x``,
     ``y``, ``z``, ``class`` (LAS code), ``class_name``, ``sigma_m`` (per-point
     1-sigma per axis, meters), ``source`` (``"LiDAR"`` or ``"camera"``) and,
     when the cloud is colored, ``r``, ``g``, ``b`` (0-255).
@@ -167,21 +169,27 @@ def read_mydar_points(path: str, max_points: float = 20000) -> pd.DataFrame:
             "is it a myDAR walk cloud?"
         )
 
+    # File order depends on the writer (COPC stores points in octree order), so
+    # sort by x, y, z first, as myIO does: the rows, the thinning and point_id
+    # do not change when the same cloud is written another way.
+    x, y, z = np.asarray(las.x), np.asarray(las.y), np.asarray(las.z)
+    order = np.lexsort((z, y, x))
     n = len(las.points)
     if n > max_points:
         keep = np.unique(np.round(np.linspace(1, n, int(max_points)))).astype(np.int64) - 1
     else:
         keep = np.arange(n)
-    class_code = np.asarray(las.classification)[keep].astype(np.int64)
+    rows = order[keep]
+    class_code = np.asarray(las.classification)[rows].astype(np.int64)
     points = pd.DataFrame({
         "point_id": keep + 1,
-        "x": np.asarray(las.x)[keep],
-        "y": np.asarray(las.y)[keep],
-        "z": np.asarray(las.z)[keep],
+        "x": x[rows],
+        "y": y[rows],
+        "z": z[rows],
         "class": class_code,
         "class_name": mydar_class_name(class_code),
-        "sigma_m": np.asarray(las["sigma_m"], dtype=np.float64)[keep],
-        "source": np.where(np.asarray(las["source"])[keep] == 1, "camera", "LiDAR"),
+        "sigma_m": np.asarray(las["sigma_m"], dtype=np.float64)[rows],
+        "source": np.where(np.asarray(las["source"])[rows] == 1, "camera", "LiDAR"),
     })
     dims = set(las.point_format.dimension_names)
     if {"red", "green", "blue"} <= dims:
@@ -189,7 +197,7 @@ def read_mydar_points(path: str, max_points: float = 20000) -> pd.DataFrame:
         # LAS stores 16-bit color; scale to 0-255 unless the file wrote 8-bit.
         k = 257 if max(float(v.max()) for v in rgb) > 255 else 1
         for name, v in zip(("r", "g", "b"), rgb):
-            points[name] = np.round(v[keep] / k).astype(np.int64)
+            points[name] = np.round(v[rows] / k).astype(np.int64)
     points.attrs["n_total"] = n
     return points
 

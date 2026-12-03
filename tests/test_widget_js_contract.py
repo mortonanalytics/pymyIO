@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -96,3 +97,27 @@ def test_double_load_guard_present(source: str):
         r'typeof\s+window\.myIOchart\s*===\s*"function"',
         source,
     )
+
+
+def test_engine_file_list_matches_python(source: str):
+    from pymyio.widget import _ENGINE_FILES
+
+    listed = re.search(r"const ENGINE_FILES = \[([^\]]*)\]", source).group(1)
+    assert tuple(re.findall(r'"([^"]+)"', listed)) == _ENGINE_FILES
+
+
+def test_kernel_sends_the_engine_when_widget_js_asks():
+    # Every anywidget host imports widget.js from a blob: URL, so the engine
+    # cannot be fetched next to it; the kernel sends it over the comm.
+    from pymyio.widget import _ENGINE_FILES, _STATIC, MyIOWidget
+
+    # A stand-in for the widget: constructing one fails once another test
+    # has imported shinywidgets (see test_regression_shinywidgets_footgun.py).
+    sent = []
+    widget = SimpleNamespace(send=lambda content, buffers=None: sent.append((content, buffers)))
+    MyIOWidget._send_engine(widget, widget, {"type": "something-else"}, [])
+    assert sent == []
+    MyIOWidget._send_engine(widget, widget, {"type": "pymyio:engine"}, [])
+    (content, buffers), = sent
+    assert content == {"type": "pymyio:engine", "files": list(_ENGINE_FILES)}
+    assert buffers == [(_STATIC / f).read_bytes() for f in _ENGINE_FILES]

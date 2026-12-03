@@ -206,6 +206,25 @@ def test_local_shifts_by_subtraction_and_max_points_max_cells_thin(walk, tmp_pat
 
 @READER_WARNINGS[0]
 @READER_WARNINGS[1]
+def test_points_come_back_sorted_by_x_y_z_whatever_the_file_order(walk, tmp_path):
+    # myIO #219: rows, thinning and point_id follow the x, y, z order, which is
+    # the order myIO ships the bundled walk's points in.
+    _needs_readers()
+    shuffled = mydar_iphone_walk()
+    shuffled.points = shuffled.points.sample(frac=1, random_state=1).reset_index(drop=True)
+    in_order = read_mydar_points(str(write_walk_dir(walk, tmp_path / "a") / "walk.copc.laz"),
+                                 max_points=1000)
+    back = read_mydar_points(str(write_walk_dir(shuffled, tmp_path / "b") / "walk.copc.laz"),
+                             max_points=1000)
+    pd.testing.assert_frame_equal(back, in_order)
+    full = read_mydar_points(str(tmp_path / "b" / "walk.copc.laz"), max_points=math.inf)
+    np.testing.assert_allclose(full[["x", "y", "z"]], walk.points[["x", "y", "z"]], atol=1e-3)
+    assert list(full["class"]) == list(walk.points["class"])
+    assert list(full["point_id"]) == list(range(1, len(walk.points) + 1))
+
+
+@READER_WARNINGS[0]
+@READER_WARNINGS[1]
 def test_empty_geopackage_layer_reads_as_zero_rows(tmp_path):
     _needs_readers()
     w = mydar_iphone_walk()

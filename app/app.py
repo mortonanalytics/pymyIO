@@ -16,8 +16,6 @@ from pathlib import Path
 import pandas as pd
 import pymyio
 from shiny import App, reactive, render, ui
-from starlette.routing import Mount
-from starlette.staticfiles import StaticFiles
 
 from pymyio import MyIO, link_charts
 from pymyio.mydar import (
@@ -33,23 +31,6 @@ from pymyio.mydar import (
     mydar_trajectory_view,
 )
 from pymyio.shiny import output_myio, reactive_brush, render_myio
-
-# shinywidgets serves the anywidget _esm as an inline blob, so widget.js's
-# `import.meta.url` is a `blob:` URL — `new URL(".", import.meta.url)` then
-# throws "Invalid URL" and no engine assets load. Mount pymyio's static dir
-# as a Shiny route and pin every widget's `_base_url` to that route so the
-# in-engine asset loader (line 60 of widget.js) takes the override path.
-PYMYIO_STATIC_DIR = Path(pymyio.__file__).parent / "static"
-PYMYIO_STATIC_URL = "/pymyio-static/"
-
-_orig_render = MyIO.render
-
-def _render_with_assets(self):
-    widget = _orig_render(self)
-    widget._base_url = PYMYIO_STATIC_URL
-    return widget
-
-MyIO.render = _render_with_assets
 
 # ---- shared datasets -------------------------------------------------------
 
@@ -691,17 +672,24 @@ def server(input, output, session):
     @render_myio
     def area_plot():
         running = 0.0
-        revenue = []
+        base = []
         for v in _seeded_uniform(1, 12, 10, 30):
             running += v
-            revenue.append(running)
-        df = pd.DataFrame({"month": list(range(1, 13)), "revenue": revenue})
+            base.append(running)
+        df = pd.DataFrame({
+            "month": list(range(1, 13)) * 2,
+            "low": [b * 0.85 for b in base] + [b * 0.5 for b in base],
+            "high": [b * 1.15 for b in base] + [b * 0.8 for b in base],
+            "band": ["Optimistic"] * 12 + ["Conservative"] * 12,
+        })
         return (
             MyIO()
-            .add_layer(type="area", color="#4E79A7", label="Cumulative Revenue",
-                       data=df, mapping={"x_var": "month", "y_var": "revenue"})
+            .add_layer(type="area", color=["#4E79A7", "#F28E2B"], label="Forecast",
+                       data=df, mapping={"x_var": "month", "low_y": "low",
+                                         "high_y": "high", "group": "band"})
             .set_axis_format(x_format=".0f", y_format="$,.0f",
                              x_label="Month", y_label="Revenue")
+            .set_legend_title("Scenario")
             .render()
         )
 
@@ -1516,13 +1504,3 @@ def server(input, output, session):
 
 
 app = App(app_ui, server)
-# In a checkout, static/myIOapi.js, style.css and lib/*.js are symlinks into
-# vendor/myIO. Shiny's static_assets mount does not follow symlinks that leave
-# the directory, so serve static/ through a mount that does (issue #55).
-app.starlette_app.router.routes.insert(
-    0,
-    Mount(
-        PYMYIO_STATIC_URL.rstrip("/"),
-        app=StaticFiles(directory=PYMYIO_STATIC_DIR, follow_symlink=True),
-    ),
-)
