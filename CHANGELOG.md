@@ -4,7 +4,7 @@ All notable changes to pymyIO are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] — 2026-12-02
 
 ### Added
 
@@ -39,6 +39,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `to_standalone_html()` with the default `width="100%"` (or any CSS size)
   measures the container before drawing, as the widget does, instead of
   passing the string to the engine and getting an SVG `width="NaN"` (#43).
+- Engine sync to myIO 1.5.0 (`vendor/myIO` bumped to `74295aa`;
+  closes #63, #64, #65):
+  - In the `pointcloud` 2D plan, the scale bar, the phone's path and the
+    slider's focus ring take whichever of dark or light ink contrasts with
+    `--chart-bg`, so they stay visible on a dark theme (myIO #212, #215).
+  - Hovering a `raster` cell sends the Shiny rollover input, and touch shows
+    the cell's tooltip (myIO #214).
+  - The engine is rebuilt against alasql 4.23.1 (myIO #210).
 
 ## [0.6.1] — 2026-11-16
 
