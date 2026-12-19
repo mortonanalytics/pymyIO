@@ -1297,8 +1297,11 @@ class MyIO:
         groups_in_renderer = type in ("radar", "parallel")
         if (color is None and ("group" not in mapping or groups_in_renderer)
                 and type != "gauge"):
+            # Each separately added layer takes the next palette colour, so
+            # layers are distinct and adding one never recolours earlier ones.
+            n_existing = len(self.config["layers"])
             color = (list(OKABE_ITO_PALETTE) if type in _PALETTE_TYPES
-                     else OKABE_ITO_PALETTE[0])
+                     else OKABE_ITO_PALETTE[n_existing % len(OKABE_ITO_PALETTE)])
 
         layer_id = f"layer_{len(self.config['layers']) + 1:03d}"
 

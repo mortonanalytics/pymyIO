@@ -384,3 +384,14 @@ def test_omitted_color_defaults_like_r_addiolayer():
     # Grouped layers keep coloring per group, as before.
     grouped = MyIO(rows).add_layer("point", label="L", mapping={"x_var": "v", "y_var": "v", "group": "g"})
     assert [layer["color"] for layer in grouped.config["layers"]] == OKABE_ITO_PALETTE[:2]
+
+
+def test_separately_added_layers_get_distinct_colors_like_r():
+    # Parity with myIO addIoLayer(): the nth ungrouped layer takes palette[n].
+    rows = [{"x": 1, "y": 2, "z": 3}, {"x": 2, "y": 4, "z": 1}]
+    chart = (MyIO(rows)
+             .add_layer("line", label="a", mapping={"x_var": "x", "y_var": "y"})
+             .add_layer("line", label="b", mapping={"x_var": "x", "y_var": "z"}))
+    assert [l["color"] for l in chart.config["layers"]] == OKABE_ITO_PALETTE[:2]
+    chart.add_layer("point", label="c", mapping={"x_var": "x", "y_var": "y"})
+    assert [l["color"] for l in chart.config["layers"]] == OKABE_ITO_PALETTE[:3]
