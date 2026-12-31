@@ -119,9 +119,9 @@ single most likely way to corrupt this setup.
 
 ## Scheduled engine-sync boundary
 
-Automation accepts one issue only when `backlog-ready` was applied by Ryan, `main` is not red, no `automation-pr` is open, and the work occurs in an isolated worktree. The issue must name a valid pushed myIO commit. Verify compatibility, generated bundle state, and documentation, open one PR, and stop before version bump, merge, release, or PyPI publication.
+Automation takes one unheld issue per run when `main` is not red, no `automation-pr` is open, and the work occurs in an isolated worktree. The issue must name a valid pushed myIO commit. Verify compatibility, generated bundle state, and documentation, open one PR, and merge it once the local gate and the PR's checks are green. Stop before version bump, release, or PyPI publication.
 
-- `main` has no branch protection, so `gh pr merge --auto` merges at once, before CI. Never arm it here.
+- `main` has no branch protection, so `gh pr merge --auto` merges at once, before CI. Never arm it here; run a plain `gh pr merge --squash` after the checks pass.
 - Hold labels (`deferred`, `needs-human-auth`, `blocked-on-infra`) are Ryan's to apply.
 - Change only what the issue names, by a measured step; never swing to the opposite extreme.
 - Commit by explicit paths, never `git add -A`. Run local gates first and push once.
