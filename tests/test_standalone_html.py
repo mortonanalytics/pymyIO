@@ -8,6 +8,7 @@ included but skipped when playwright is absent.
 
 from __future__ import annotations
 
+import csv
 import importlib
 import pytest
 
@@ -443,3 +444,43 @@ def test_hover_outside_htmlwidgets_does_not_throw(tmp_path):
 
     assert errors == []
     assert title
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("playwright") is None,
+    reason="playwright not installed",
+)
+def test_download_data_csv_quotes_fields_and_aligns_layers(tmp_path):
+    """#70: "Download data" quotes commas and quotes, writes a missing value
+    as an empty field, and lines up layers with different columns."""
+    from playwright.sync_api import sync_playwright
+
+    chart = (
+        MyIO([{"x": 1, "y": 2, "note": 'Smith, "J"'}, {"x": 2, "y": 3, "note": None}])
+        .add_layer("point", label="a", mapping={"x_var": "x", "y_var": "y"})
+        .add_layer("point", label="b", mapping={"x_var": "x", "y_var": "z"},
+                   data=[{"x": 3, "z": 4}])
+    )
+    path = tmp_path / "chart.html"
+    path.write_text(to_standalone_html(chart, width=600, height=400), encoding="utf-8")
+
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch()
+        except Exception as e:  # pragma: no cover - environment-dependent
+            pytest.skip(f"chromium not installed: {e}")
+        page = browser.new_page()
+        page.goto(f"file://{path}")
+        page.get_by_role("button", name="Legend and actions").first.click()
+        with page.expect_download(timeout=10_000) as download:
+            page.locator("[data-action=chart]").click()
+        with open(download.value.path(), encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        browser.close()
+
+    columns = ("x", "y", "note", "z")
+    assert [tuple(r[c] for c in columns) for r in rows] == [
+        ("1", "2", 'Smith, "J"', ""),
+        ("2", "3", "", ""),
+        ("3", "", "", "4"),
+    ]

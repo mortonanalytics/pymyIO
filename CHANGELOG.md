@@ -4,6 +4,15 @@ All notable changes to pymyIO are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- "Download data" writes a valid CSV: fields with a comma, quote or line break
+  are quoted, a missing value is an empty field instead of `null`, and layers
+  with different columns line up under one header. Engine fix in myIO #262;
+  `vendor/myIO` bumped to `a037a9c` (closes #70).
+
 ## [0.7.0] — 2026-12-02
 
 ### Added
